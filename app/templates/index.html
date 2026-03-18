@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+
+{% block content %}
+<!-- Current voice banner -->
+<article id="banner" class="banner">
+    <strong>Current voice:</strong> <span id="current-voice">loading...</span>
+</article>
+
+<!-- Error banner (hidden by default) -->
+<article id="error-banner" class="banner error-banner" style="display:none">
+    <span id="error-msg"></span>
+</article>
+
+<!-- Filter row -->
+<div class="grid">
+    <div>
+        <label for="lang-filter">Language</label>
+        <select id="lang-filter">
+            <option value="">All languages</option>
+        </select>
+    </div>
+    <div>
+        <label for="search-filter">Search</label>
+        <input type="search" id="search-filter" placeholder="Filter by name...">
+    </div>
+</div>
+
+<!-- Sample phrase -->
+<details>
+    <summary>Sample phrase</summary>
+    <label for="sample-text">Text to preview</label>
+    <textarea id="sample-text" rows="2">Hello, this is a preview of my voice. How does it sound?</textarea>
+    <div class="preset-buttons">
+        <button class="outline secondary preset-btn" data-text="Hello, this is a preview of my voice. How does it sound?">Default</button>
+        <button class="outline secondary preset-btn" data-text="The quick brown fox jumps over the lazy dog.">Pangram</button>
+        <button class="outline secondary preset-btn" data-text="Good morning! Today's weather looks wonderful. Don't forget to check the calendar for any upcoming events.">Long</button>
+    </div>
+</details>
+
+<!-- Audio player (hidden, used for browser preview) -->
+<audio id="preview-audio" style="display:none"></audio>
+
+<!-- Voice table -->
+<progress id="loading-bar"></progress>
+<figure>
+    <table id="voice-table" style="display:none">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Language</th>
+                <th>Quality</th>
+                <th></th>
+                <th id="device-col-header" style="display:none"></th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody id="voice-tbody"></tbody>
+    </table>
+</figure>
+<p id="no-results" style="display:none">No voices match your filters.</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allVoices = [];
+let selectedVoice = null;
+let hasDevicePreview = false;
+
+async function checkDevicePreview() {
+    try {
+        const resp = await fetch("/api/settings");
+        const settings = await resp.json();
+        hasDevicePreview = !!(settings.ha_url && settings.ha_token && settings.ha_media_player);
+        if (hasDevicePreview) {
+            document.getElementById("device-col-header").style.display = "";
+        }
+    } catch (e) {}
+}
+
+async function loadVoices() {
+    try {
+        const resp = await fetch("/api/voices");
+        if (!resp.ok) throw new Error(await resp.text());
+        allVoices = await resp.json();
+        populateLanguages();
+        renderTable();
+        document.getElementById("loading-bar").style.display = "none";
+        document.getElementById("voice-table").style.display = "";
+    } catch (e) {
+        showError("Failed to load voices: " + e.message);
+        document.getElementById("loading-bar").style.display = "none";
+    }
+}
+
+async function loadSelected() {
+    try {
+        const resp = await fetch("/api/selected");
+        const data = await resp.json();
+        selectedVoice = data.voice;
+        document.getElementById("current-voice").textContent =
+            selectedVoice || "none";
+    } catch (e) {
+        document.getElementById("current-voice").textContent = "unknown";
+    }
+}
+
+function populateLanguages() {
+    const langs = new Set();
+    allVoices.forEach(v => v.languages.forEach(l => langs.add(l)));
+    const select = document.getElementById("lang-filter");
+    [...langs].sort().forEach(l => {
+        const opt = document.createElement("option");
+        opt.value = l;
+        opt.textContent = l;
+        select.appendChild(opt);
+    });
+}
+
+function parseVoiceName(name) {
+    const parts = name.split("-");
+    if (parts.length >= 3) {
+        return { lang: parts[0], model: parts.slice(1, -1).join("-"), quality: parts[parts.length - 1] };
+    }
+    if (parts.length === 2) {
+        return { lang: parts[0], model: parts[1], quality: "" };
+    }
+    return { lang: "", model: name, quality: "" };
+}
+
+function filteredVoices() {
+    const langVal = document.getElementById("lang-filter").value;
+    const searchVal = document.getElementById("search-filter").value.toLowerCase();
+
+    return allVoices.filter(v => {
+        if (langVal && !v.languages.includes(langVal)) return false;
+        if (searchVal && !v.name.toLowerCase().includes(searchVal)) return false;
+        return true;
+    });
+}
+
+function renderTable() {
+    const tbody = document.getElementById("voice-tbody");
+    const voices = filteredVoices();
+    const noResults = document.getElementById("no-results");
+
+    if (voices.length === 0) {
+        tbody.innerHTML = "";
+        noResults.style.display = "";
+        return;
+    }
+    noResults.style.display = "none";
+
+    tbody.innerHTML = voices.map(v => {
+        const parsed = parseVoiceName(v.name);
+        const isSelected = v.name === selectedVoice;
+        const deviceBtn = hasDevicePreview
+            ? `<td><button class="outline secondary device-preview-btn" data-voice="${escAttr(v.name)}">Device</button></td>`
+            : '';
+        return `<tr>
+            <td>${escHtml(v.name)}</td>
+            <td>${escHtml(v.languages.join(", "))}</td>
+            <td>${escHtml(parsed.quality)}</td>
+            <td><button class="outline secondary preview-btn" data-voice="${escAttr(v.name)}">Preview</button></td>
+            ${deviceBtn}
+            <td><button class="${isSelected ? 'secondary' : 'outline'} select-btn" data-voice="${escAttr(v.name)}">${isSelected ? 'Selected' : 'Select'}</button></td>
+        </tr>`;
+    }).join("");
+}
+
+function escHtml(s) {
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+}
+function escAttr(s) {
+    return s.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function showError(msg) {
+    const banner = document.getElementById("error-banner");
+    document.getElementById("error-msg").textContent = msg;
+    banner.style.display = "";
+    setTimeout(() => banner.style.display = "none", 8000);
+}
+
+// Event delegation for buttons
+document.getElementById("voice-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+
+    if (btn.classList.contains("preview-btn")) {
+        const voice = btn.dataset.voice;
+        const text = document.getElementById("sample-text").value;
+        btn.ariaBusy = "true";
+        btn.disabled = true;
+        try {
+            const resp = await fetch("/api/preview", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({voice, text}),
+            });
+            if (!resp.ok) {
+                const data = await resp.json();
+                showError("Preview failed: " + (data.error || resp.statusText));
+                return;
+            }
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const audio = document.getElementById("preview-audio");
+            audio.src = url;
+            audio.play();
+        } catch (e) {
+            showError("Preview failed: " + e.message);
+        } finally {
+            btn.ariaBusy = "false";
+            btn.disabled = false;
+        }
+    }
+
+    if (btn.classList.contains("device-preview-btn")) {
+        const voice = btn.dataset.voice;
+        const text = document.getElementById("sample-text").value;
+        btn.ariaBusy = "true";
+        btn.disabled = true;
+        try {
+            const resp = await fetch("/api/preview-device", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({voice, text}),
+            });
+            if (!resp.ok) {
+                const data = await resp.json();
+                showError("Device preview failed: " + (data.error || resp.statusText));
+            }
+        } catch (e) {
+            showError("Device preview failed: " + e.message);
+        } finally {
+            btn.ariaBusy = "false";
+            btn.disabled = false;
+        }
+    }
+
+    if (btn.classList.contains("select-btn")) {
+        const voice = btn.dataset.voice;
+        btn.ariaBusy = "true";
+        try {
+            const resp = await fetch("/api/selected", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({voice}),
+            });
+            if (resp.ok) {
+                selectedVoice = voice;
+                document.getElementById("current-voice").textContent = voice;
+                renderTable();
+            } else {
+                const data = await resp.json();
+                showError("Selection failed: " + (data.error || resp.statusText));
+            }
+        } catch (e) {
+            showError("Selection failed: " + e.message);
+        } finally {
+            btn.ariaBusy = "false";
+        }
+    }
+});
+
+// Preset buttons
+document.querySelectorAll(".preset-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+        document.getElementById("sample-text").value = btn.dataset.text;
+    });
+});
+
+// Filters
+document.getElementById("lang-filter").addEventListener("change", renderTable);
+document.getElementById("search-filter").addEventListener("input", renderTable);
+
+// Init
+checkDevicePreview();
+loadSelected();
+loadVoices();
+</script>
+{% endblock %}

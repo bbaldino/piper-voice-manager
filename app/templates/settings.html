@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Settings - Piper Voice Manager{% endblock %}
+
+{% block content %}
+<h2>Settings</h2>
+
+<article id="save-banner" class="banner" style="display:none">
+    Settings saved.
+</article>
+<article id="error-banner" class="banner error-banner" style="display:none">
+    <span id="error-msg"></span>
+</article>
+
+<form id="settings-form">
+    <fieldset>
+        <legend>Piper TTS Server</legend>
+        <label for="piper_host">Host</label>
+        <input type="text" id="piper_host" name="piper_host" value="{{ settings.piper_host }}" required>
+        <label for="piper_port">Port</label>
+        <input type="number" id="piper_port" name="piper_port" value="{{ settings.piper_port }}" required>
+    </fieldset>
+
+    <fieldset>
+        <legend>Voice Orchestrator</legend>
+        <label for="orchestrator_url">URL</label>
+        <input type="text" id="orchestrator_url" name="orchestrator_url" value="{{ settings.orchestrator_url }}" placeholder="http://localhost:8100">
+        <small>Required to select and display the active voice.</small>
+    </fieldset>
+
+    <fieldset>
+        <legend>Home Assistant (optional, for device preview)</legend>
+        <label for="ha_url">URL</label>
+        <input type="text" id="ha_url" name="ha_url" value="{{ settings.ha_url }}" placeholder="http://192.168.1.42:8123">
+        <label for="ha_token">Long-lived access token</label>
+        <input type="password" id="ha_token" name="ha_token" value="{{ settings.ha_token }}">
+        <label for="ha_media_player">Media player entity</label>
+        <input type="text" id="ha_media_player" name="ha_media_player" value="{{ settings.ha_media_player }}" placeholder="media_player.kitchen_dashboard">
+        <label for="ha_tts_entity">TTS entity</label>
+        <input type="text" id="ha_tts_entity" name="ha_tts_entity" value="{{ settings.ha_tts_entity }}" placeholder="tts.piper">
+    </fieldset>
+
+    <button type="submit">Save</button>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById("settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const data = Object.fromEntries(new FormData(form));
+
+    try {
+        const resp = await fetch("/api/settings", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(data),
+        });
+        if (resp.ok) {
+            const banner = document.getElementById("save-banner");
+            banner.style.display = "";
+            setTimeout(() => banner.style.display = "none", 3000);
+        } else {
+            const err = await resp.json();
+            document.getElementById("error-msg").textContent = err.error || "Save failed";
+            document.getElementById("error-banner").style.display = "";
+        }
+    } catch (e) {
+        document.getElementById("error-msg").textContent = e.message;
+        document.getElementById("error-banner").style.display = "";
+    }
+});
+</script>
+{% endblock %}
